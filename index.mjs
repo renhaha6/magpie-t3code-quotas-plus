@@ -13,12 +13,12 @@ function ensureStarted(input, options) {
     })
       .then((info) => {
         if (info.listening) {
-          console.log(`[magpie-t3code-quotas] listening on http://127.0.0.1:${info.port}`);
+          console.log(`[magpie-t3code-quotas-plus] listening on http://127.0.0.1:${info.port}`);
         } else {
           info.ready.then(
-            (p) => p && console.log(`[magpie-t3code-quotas] listening on http://127.0.0.1:${p}`),
+            (p) => p && console.log(`[magpie-t3code-quotas-plus] listening on http://127.0.0.1:${p}`),
             (err) => {
-              console.error("[magpie-t3code-quotas] failed to bind:", err?.message || err);
+              console.error("[magpie-t3code-quotas-plus] failed to bind:", err?.message || err);
               started = null;
             },
           );
@@ -26,7 +26,7 @@ function ensureStarted(input, options) {
         return info;
       })
       .catch((err) => {
-        console.error("[magpie-t3code-quotas] failed to start:", err?.message || err);
+        console.error("[magpie-t3code-quotas-plus] failed to start:", err?.message || err);
         started = null;
         return null;
       });
@@ -35,7 +35,7 @@ function ensureStarted(input, options) {
 }
 
 export default {
-  id: "magpie-t3code-quotas",
+  id: "magpie-t3code-quotas-plus",
   server: async (input, options) => {
     await ensureStarted(input, options);
     // Return empty hooks: registers no new model provider, leaves Magpie's Providers list clean.

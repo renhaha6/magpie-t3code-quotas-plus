@@ -1,7 +1,7 @@
-# magpie-t3code-quotas
+# magpie-t3code-quotas-plus
 
-> **Fork 说明与致谢**
-> 本仓库基于 [`uiuing/magpie-t3code-quotas`](https://github.com/uiuing/magpie-t3code-quotas)（MIT License）进行二次开发与增强；其中“将 T3 Code 非原生白名单厂商透传到 T3 Code 用量面板”的思路参考了 [`8liang/magpie-t3code-hub`](https://github.com/8liang/magpie-t3code-hub)（MIT License）。完整保留原作者版权声明与 MIT 许可证，感谢两位作者的开源贡献！
+> **来源说明与致谢**
+> 本项目基于 [`uiuing/magpie-t3code-quotas`](https://github.com/uiuing/magpie-t3code-quotas)（MIT License）进行二次开发与增强；其中“将 T3 Code 非原生白名单厂商透传到 T3 Code 用量面板”的思路参考了 [`8liang/magpie-t3code-hub`](https://github.com/8liang/magpie-t3code-hub)（MIT License）。完整保留原作者版权声明与 MIT 许可证，感谢两位作者的开源贡献！
 
 极简的 **Magpie 插件**，让你在 **T3 Code 的 `Usage → Limits`** 里直接查看 Magpie 各账号（含远程 Magpie 与非原生厂商）的剩余额度与多账号汇总。
 
@@ -12,7 +12,7 @@
 
 ---
 
-## 本 Fork 新增与改进
+## 本版本新增与改进
 
 1. **修复远程 Magpie 供应商（`<remote>/<provider>`）无法显示的问题**
    - 自动解析带远程前缀的供应商（如 `ram/codex`、`ram/claude`、`ram/agy-cli`、`ram/grok`），剥离前缀后归入对应的 T3 Code 原生分组，同时保留来源标识（如 `来自 RAM`），与本地同名账号清晰区分、不撞 Key。
@@ -33,10 +33,10 @@
 
 ### 在 Magpie 中安装（推荐）
 
-打开 Magpie → **Plugins（插件）** 添加 `github:renhaha6/magpie-t3code-quotas`，或执行：
+打开 Magpie → **Plugins（插件）** 搜索 `T3 Code 额度 Plus` 或添加 `github:renhaha6/magpie-t3code-quotas-plus`，也可终端执行：
 
 ```sh
-magpie plugin add github:renhaha6/magpie-t3code-quotas
+magpie plugin add github:renhaha6/magpie-t3code-quotas-plus
 ```
 
 安装开启后：
