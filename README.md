@@ -14,17 +14,22 @@
 
 ## 本版本新增与改进
 
-1. **修复远程 Magpie 供应商（`<remote>/<provider>`）无法显示的问题**
+1. **适配 T3 Code 最新 HTTP Quota Source（`kind: "http"`），恢复 Antigravity 用量与侧栏显示**
+   - T3 Code `0.1.13+`（`#43026`）移除了内置的 Antigravity Google 内部接口查询与旧版 `cliproxy` Hub 对 Antigravity 的解析；本插件新增 `GET /v1/t3/http-quotas`（符合 T3 Code `#41291` 官方 `HttpQuotaResponse v1` 协议），并自动同步写入 `~/.t3/userdata/settings.json` 的 `usageLimitSources["magpie-http-quotas"]`。
+   - 完整识别 `antigravity-bridge` / `antigravity` / `agy-cli` / `agy` 账号并输出全部窗口（如 `Gemini · 7 days`、`Gemini · 5 hours`、`Claude & GPT · 7 days`、`Claude & GPT · 5 hours`），同时自动探测本机 T3 Code 的 `antigravity` 实例并绑定 `providerInstanceId`，让 **Usage → Limits** 与 **Antigravity 会话右侧栏（Thread Details）** 同时恢复额度显示。
+   - CLIProxyAPI `/v0/management/auth-files` 自动过滤 `antigravity`，避免新版 T3 Code 报 `unreadProviders` 提示。
+2. **修复远程 Magpie 供应商（`<remote>/<provider>`）无法显示的问题**
    - 自动解析带远程前缀的供应商（如 `ram/codex`、`ram/claude`、`ram/agy-cli`、`ram/grok`），剥离前缀后归入对应的 T3 Code 原生分组，同时保留来源标识（如 `来自 RAM`），与本地同名账号清晰区分、不撞 Key。
-2. **支持将其他非原生厂商透传到 T3 Code，并可自由选择显示分组**
+3. **支持将其他非原生厂商透传到 T3 Code，并可自由选择显示方式**
    - 可将 **WorkBuddy、Qoder CN、MClaw、Devin** 等 T3 Code 原生白名单之外的厂商额度一并展示到 T3 Code（自动跳过报错与无限额条目），并在 Magpie 左侧栏控制页的「其他厂商」卡片右上角 /「高级设置」中实时切换承载方式：
-     - **借用 Grok 分组（默认推荐）**：独立区域展示，统一进度条铺满整行、无虚假 `Weekly ·` 前缀，不污染 Claude / Codex / Antigravity 分组（适合未使用 Grok 的用户）。
+     - **HTTP 独立卡片（默认推荐）**：走 T3 Code 官方 `kind: "http"` 源，每个账号独立分段并保留全部窗口，不借用、不污染 Claude / Grok 分组。
+     - **借用 Grok 分组**：独立区域展示，统一进度条铺满整行、无虚假 `Weekly ·` 前缀（适合未使用 Grok 且偏爱进度条的用户）。
      - **借用 Claude 分组**：合并为单列 `Magpie` 汇总展示。
-     - **借用 Antigravity 分组**：以自定义 `groups` 桶展示真实的 `<供应商/账号> · <窗口名>`，每项独占一条完整进度条。
+     - **借用旧版 Antigravity Hub**：仅适用于未升级至 `0.1.13` 的旧版 T3 Code。
      - **不透传**：仅在 Magpie 插件控制页查看，保持 T3 面板绝对纯净。
-3. **支持在 T3 Code 中直接明文显示完整账号名（默认开启）**
+4. **支持在 T3 Code 中直接明文显示完整账号名（默认开启）**
    - 新增「高级设置 → 在 T3 中明文显示账号名」开关，解决 T3 Code 默认将账号名折叠为 1～2 个首字母缩写（如 `D / M / Q / W`）的问题，移动端与桌面端均可直接看清完整账号与厂商名称。
-4. **优化进度条与节奏标尺准确性**
+5. **优化进度条与节奏标尺准确性**
    - 修复多厂商不同周期混排时进度条分裂出空白列的问题，以及未知周期时长误报 `Ahead of pace` 标尺的问题。
 
 ---

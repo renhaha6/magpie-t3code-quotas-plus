@@ -1,6 +1,6 @@
 {
   "name": "magpie-t3code-quotas-plus",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "在 T3 Code 的 Usage → Limits 中直接查看 Magpie 全部账号（含远程 Magpie 与非原生厂商）剩余额度。",
   "type": "module",
   "main": "./index.mjs",
@@ -37,7 +37,7 @@
       "port": 3478,
       "keptOnly": true,
       "autoWireT3Code": true,
-      "otherProvidersT3Target": "grok",
+      "otherProvidersT3Target": "http",
       "showAccountNamesInT3": true,
       "mode": "auto"
     },

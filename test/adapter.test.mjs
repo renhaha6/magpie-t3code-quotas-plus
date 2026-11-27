@@ -11,6 +11,7 @@ import {
   buildCodexCreditsPayload,
   buildCodexUsagePayload,
   buildGrokUsagePayload,
+  buildHttpQuotaResponse,
   buildModelGroups,
   buildOtherProviderExports,
   buildOtherProvidersCarrier,
@@ -30,8 +31,11 @@ import {
   inspectT3CodeHub,
   isEphemeralCliPort,
   removeT3CodeHub,
+  resolveAntigravityInstanceId,
   resolveT3SettingsPath,
   syncT3CodeHub,
+  T3_HTTP_PATH,
+  T3_HTTP_SOURCE_ID,
   T3_SECRET_REDACTED,
   T3_SOURCE_ID,
 } from "../lib/t3wire.mjs";
@@ -1206,11 +1210,35 @@ describe("remote Magpie providers and non-native provider carrier", () => {
     assert.equal(carrier.key, OTHER_CARRIER_KEY);
     assert.equal(carrier.carriedCount, 3, "should skip errored zcode and unlimited ram/~keys");
 
-    const exposedGrok = selectExposedAccounts(t3Accounts, defaultConfig(), NOW_MS, {
+    // Default target is "http": CLIProxyAPI only carries native codex; other accounts go to HTTP source
+    const exposedHttp = selectExposedAccounts(t3Accounts, defaultConfig(), NOW_MS, {
       lang: "zh-CN",
       otherAccounts,
     });
-    // Default target is "grok": 1 native codex + 3 individual xai accounts
+    assert.equal(exposedHttp.length, 1);
+    const httpPayload = buildHttpQuotaResponse(exposedHttp, otherAccounts, {
+      target: "http",
+      showAccountNames: true,
+      nowMs: NOW_MS,
+    });
+    assert.equal(httpPayload.version, 1);
+    assert.equal(httpPayload.accounts.length, 3);
+    assert.deepEqual(
+      httpPayload.accounts.map((a) => a.label),
+      ["WorkBuddy · 再睡五分钟吧", "WorkBuddy · 另一个中文号", "Devin · RAM"],
+    );
+    assert.equal(httpPayload.accounts[0].windows.length, 2, "HTTP quota source preserves all drawable windows");
+
+    const exposedGrok = selectExposedAccounts(
+      t3Accounts,
+      { ...defaultConfig(), otherProvidersT3Target: "grok" },
+      NOW_MS,
+      {
+        lang: "zh-CN",
+        otherAccounts,
+      },
+    );
+    // Grok target: 1 native codex + 3 individual xai accounts
     assert.equal(exposedGrok.length, 4);
     const grokAuth = buildAuthFilesResponse(exposedGrok, { showAccountNames: true });
     const xaiFiles = grokAuth.files.filter((f) => f.provider === "xai");
@@ -1316,5 +1344,131 @@ describe("remote Magpie providers and non-native provider carrier", () => {
       { lang: "zh-CN", otherAccounts },
     );
     assert.equal(exposedOff.length, 1);
+  });
+
+  test("maps antigravity-bridge to Antigravity HTTP quota source, binds providerInstanceId, and excludes antigravity from cliproxy auth-files", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-http-quota-"));
+    const settingsPath = path.join(tmpDir, "t3", "userdata", "settings.json");
+    const magpieDir = path.join(tmpDir, "magpie");
+    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+    fs.mkdirSync(magpieDir, { recursive: true });
+    fs.writeFileSync(
+      settingsPath,
+      JSON.stringify(
+        {
+          providerInstances: {
+            antigravity_disabled: { driver: "antigravity", enabled: false },
+            antigravity: { driver: "antigravity", displayName: "Antigravity_Ultra", enabled: true },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    const quotas = [
+      SAMPLE_QUOTAS[3], // codex
+      {
+        provider: "antigravity-bridge",
+        name: "antigravity-bridge",
+        kind: "subscription",
+        user: "checkwang9@gmail.com",
+        windows: [
+          { name: "Gemini · 7 days", used: 8.92, remaining: 91.08, resetsAt: "2026-11-28T00:00:00Z" },
+          { name: "Gemini · 5 hours", used: 1.0, remaining: 99.0, resetsAt: "2026-11-21T05:00:00Z" },
+          { name: "Claude & GPT · 7 days", used: 0, remaining: 100 },
+          { name: "Claude & GPT · 5 hours", used: 0, remaining: 100 },
+        ],
+      },
+      {
+        provider: "antigravity-bridge",
+        name: "antigravity-bridge",
+        kind: "subscription",
+        user: "renhaha6",
+        windows: [
+          { name: "Gemini · 7 days", used: 0.13, remaining: 99.87 },
+          { name: "Gemini · 5 hours", used: 0, remaining: 100 },
+        ],
+      },
+      {
+        provider: "qoder-cn",
+        name: "Qoder CN",
+        kind: "subscription",
+        user: "uuid-1234",
+        windows: [{ name: "Add-on credits", used: 55.7, remaining: 44.3 }],
+      },
+    ];
+
+    assert.equal(mapProvider("antigravity-bridge")?.canonical, "antigravity");
+    assert.equal(
+      resolveAntigravityInstanceId({ settingsPath, configuredInstanceId: "auto" }),
+      "antigravity",
+    );
+    assert.equal(resolveAntigravityInstanceId({ settingsPath, configuredInstanceId: "none" }), "");
+
+    const srv = await startServer({
+      configDir: magpieDir,
+      t3SettingsPath: settingsPath,
+      portOverride: 0,
+      now: () => NOW_MS,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ data: quotas }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    });
+
+    try {
+      const cfg = srv.configStore.get();
+      // Auto-wire writes both cliproxy hub and HTTP quota source
+      const wiredSettings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      assert.equal(wiredSettings.usageLimitSources[T3_SOURCE_ID].kind, "cliproxy");
+      assert.equal(wiredSettings.usageLimitSources[T3_HTTP_SOURCE_ID].kind, "http");
+      assert.equal(
+        wiredSettings.usageLimitSources[T3_HTTP_SOURCE_ID].url,
+        `http://127.0.0.1:${srv.port}${T3_HTTP_PATH}`,
+      );
+
+      // 401 without Bearer token
+      const unauth = await fetch(`http://127.0.0.1:${srv.port}${T3_HTTP_PATH}`);
+      assert.equal(unauth.status, 401);
+
+      // CLIProxyAPI auth-files excludes antigravity so T3 Code 0.1.13+ has no unreadProviders notice
+      const authRes = await fetch(`http://127.0.0.1:${srv.port}/v0/management/auth-files`, {
+        headers: { Authorization: `Bearer ${cfg.managementKey}` },
+      });
+      assert.equal(authRes.status, 200);
+      const authBody = await authRes.json();
+      assert.equal(authBody.files.length, 1);
+      assert.equal(authBody.files[0].provider, "codex");
+
+      // HTTP quota source returns Antigravity (all windows + bound providerInstanceId) + Qoder CN
+      const httpRes = await fetch(`http://127.0.0.1:${srv.port}${T3_HTTP_PATH}`, {
+        headers: { Authorization: `Bearer ${cfg.managementKey}` },
+      });
+      assert.equal(httpRes.status, 200);
+      const httpBody = await httpRes.json();
+      assert.equal(httpBody.version, 1);
+      assert.equal(httpBody.accounts.length, 3);
+      assert.equal(httpBody.accounts[0].label, "Antigravity · checkwang9@gmail.com");
+      assert.equal(httpBody.accounts[0].providerInstanceId, "antigravity");
+      assert.equal(httpBody.accounts[0].windows.length, 4);
+      assert.equal(httpBody.accounts[0].windows[0].kind, "weekly");
+      assert.equal(httpBody.accounts[0].windows[1].kind, "session");
+      assert.equal("resetsAt" in httpBody.accounts[0].windows[2], false, "must omit resetsAt when absent");
+      assert.equal(httpBody.accounts[1].label, "Antigravity · renhaha6");
+      assert.equal(httpBody.accounts[1].providerInstanceId, "antigravity");
+      assert.equal(httpBody.accounts[2].label, "Qoder CN");
+      assert.equal("providerInstanceId" in httpBody.accounts[2], false);
+
+      // Remove cleans up both entries
+      const rem = removeT3CodeHub({ settingsPath });
+      assert.equal(rem.changed, true);
+      const afterRemove = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      assert.equal(afterRemove.usageLimitSources, undefined);
+    } finally {
+      await srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
