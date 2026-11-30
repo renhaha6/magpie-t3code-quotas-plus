@@ -14,10 +14,10 @@
 
 ## 本版本新增与改进
 
-1. **适配 T3 Code 最新 HTTP Quota Source（`kind: "http"`），恢复 Antigravity 用量与侧栏显示**
-   - T3 Code `0.1.13+`（`#43026`）移除了内置的 Antigravity Google 内部接口查询与旧版 `cliproxy` Hub 对 Antigravity 的解析；本插件新增 `GET /v1/t3/http-quotas`（符合 T3 Code `#41291` 官方 `HttpQuotaResponse v1` 协议），并自动同步写入 `~/.t3/userdata/settings.json` 的 `usageLimitSources["magpie-http-quotas"]`。
-   - 完整识别 `antigravity-bridge` / `antigravity` / `agy-cli` / `agy` 账号并输出全部窗口（如 `Gemini · 7 days`、`Gemini · 5 hours`、`Claude & GPT · 7 days`、`Claude & GPT · 5 hours`），同时自动探测本机 T3 Code 的 `antigravity` 实例并绑定 `providerInstanceId`，让 **Usage → Limits** 与 **Antigravity 会话右侧栏（Thread Details）** 同时恢复额度显示。
-   - CLIProxyAPI `/v0/management/auth-files` 自动过滤 `antigravity`，避免新版 T3 Code 报 `unreadProviders` 提示。
+1. **适配 T3 Code 最新 HTTP Quota Source（`kind: "http"`），Antigravity 独立卡片 + 多实例侧栏绑定**
+   - T3 Code `0.1.13+`（`#43026`）移除了内置的 Antigravity Google 内部接口查询与旧版 `cliproxy` Hub 对 Antigravity 的解析；本插件将 Antigravity 拆分为独立的 `GET /v1/t3/antigravity-quotas`（自动写入 `usageLimitSources["magpie-antigravity-quotas"]`，标题为 `Antigravity`），与其他厂商的 `GET /v1/t3/http-quotas`（标题为 `Magpie`）完全分离，不再混在同一张卡片中。
+   - 完整识别 `antigravity-bridge` / `antigravity` / `agy-cli` / `agy` 账号并输出全部窗口（如 `Gemini · 7 days`、`Gemini · 5 hours`、`Claude & GPT · 7 days`、`Claude & GPT · 5 hours`）；支持多 Antigravity 实例按账号自动匹配与手动选择绑定 `providerInstanceId`，让多个 T3 Code Antigravity 实例在会话右侧栏（Thread Details）各自单独显示对应账号额度。
+   - CLIProxyAPI `/v0/management/auth-files` 自动过滤 `antigravity`，避免新版 T3 Code 报 `unreadProviders` 提示；停用 Antigravity 或关闭其他厂商 HTTP 透传时自动清理对应的空 HTTP 源，避免空列表告警。
 2. **修复远程 Magpie 供应商（`<remote>/<provider>`）无法显示的问题**
    - 自动解析带远程前缀的供应商（如 `ram/codex`、`ram/claude`、`ram/agy-cli`、`ram/grok`），剥离前缀后归入对应的 T3 Code 原生分组，同时保留来源标识（如 `来自 RAM`），与本地同名账号清晰区分、不撞 Key。
 3. **支持将其他非原生厂商透传到 T3 Code，并可自由选择显示方式**

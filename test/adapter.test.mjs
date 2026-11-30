@@ -30,10 +30,14 @@ import { isAllowedHostHeader, startServer } from "../lib/server.mjs";
 import {
   inspectT3CodeHub,
   isEphemeralCliPort,
+  listAntigravityInstances,
   removeT3CodeHub,
+  resolveAccountAntigravityInstanceId,
   resolveAntigravityInstanceId,
   resolveT3SettingsPath,
   syncT3CodeHub,
+  T3_ANTIGRAVITY_HTTP_PATH,
+  T3_ANTIGRAVITY_HTTP_SOURCE_ID,
   T3_HTTP_PATH,
   T3_HTTP_SOURCE_ID,
   T3_SECRET_REDACTED,
@@ -1346,7 +1350,7 @@ describe("remote Magpie providers and non-native provider carrier", () => {
     assert.equal(exposedOff.length, 1);
   });
 
-  test("maps antigravity-bridge to Antigravity HTTP quota source, binds providerInstanceId, and excludes antigravity from cliproxy auth-files", async () => {
+  test("separates Antigravity into dedicated Antigravity HTTP source, isolates Magpie other HTTP source, and supports multi-instance binding", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-http-quota-"));
     const settingsPath = path.join(tmpDir, "t3", "userdata", "settings.json");
     const magpieDir = path.join(tmpDir, "magpie");
@@ -1420,18 +1424,62 @@ describe("remote Magpie providers and non-native provider carrier", () => {
 
     try {
       const cfg = srv.configStore.get();
-      // Auto-wire writes both cliproxy hub and HTTP quota source
+      // Auto-wire writes cliproxy hub + dedicated Antigravity HTTP source + Magpie Other HTTP source
       const wiredSettings = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
       assert.equal(wiredSettings.usageLimitSources[T3_SOURCE_ID].kind, "cliproxy");
+      assert.equal(wiredSettings.usageLimitSources[T3_ANTIGRAVITY_HTTP_SOURCE_ID].kind, "http");
+      assert.equal(wiredSettings.usageLimitSources[T3_ANTIGRAVITY_HTTP_SOURCE_ID].label, "Antigravity");
+      assert.equal(
+        wiredSettings.usageLimitSources[T3_ANTIGRAVITY_HTTP_SOURCE_ID].url,
+        `http://127.0.0.1:${srv.port}${T3_ANTIGRAVITY_HTTP_PATH}`,
+      );
       assert.equal(wiredSettings.usageLimitSources[T3_HTTP_SOURCE_ID].kind, "http");
+      assert.equal(wiredSettings.usageLimitSources[T3_HTTP_SOURCE_ID].label, "Magpie");
       assert.equal(
         wiredSettings.usageLimitSources[T3_HTTP_SOURCE_ID].url,
         `http://127.0.0.1:${srv.port}${T3_HTTP_PATH}`,
       );
+      assert.deepEqual(Object.keys(wiredSettings.usageLimitSources), [
+        T3_SOURCE_ID,
+        T3_ANTIGRAVITY_HTTP_SOURCE_ID,
+        T3_HTTP_SOURCE_ID,
+      ]);
 
-      // 401 without Bearer token
-      const unauth = await fetch(`http://127.0.0.1:${srv.port}${T3_HTTP_PATH}`);
-      assert.equal(unauth.status, 401);
+      // Even if an older v0.3.0 settings.json had magpie-http-quotas before magpie-antigravity-quotas,
+      // syncT3CodeHub reorders Antigravity above Magpie while preserving •••••• secrets.
+      fs.writeFileSync(
+        settingsPath,
+        JSON.stringify(
+          {
+            ...wiredSettings,
+            usageLimitSources: {
+              [T3_SOURCE_ID]: { ...wiredSettings.usageLimitSources[T3_SOURCE_ID], managementKey: T3_SECRET_REDACTED },
+              [T3_HTTP_SOURCE_ID]: { ...wiredSettings.usageLimitSources[T3_HTTP_SOURCE_ID], managementKey: T3_SECRET_REDACTED },
+              [T3_ANTIGRAVITY_HTTP_SOURCE_ID]: { ...wiredSettings.usageLimitSources[T3_ANTIGRAVITY_HTTP_SOURCE_ID], managementKey: T3_SECRET_REDACTED },
+            },
+          },
+          null,
+          2,
+        ),
+      );
+      const reordered = syncT3CodeHub({
+        settingsPath,
+        url: `http://127.0.0.1:${srv.port}`,
+        managementKey: cfg.managementKey,
+        lastWiredKeyHash: cfg.lastWiredKeyHash,
+      });
+      assert.equal(reordered.changed, true);
+      const afterReorder = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      assert.deepEqual(Object.keys(afterReorder.usageLimitSources), [
+        T3_SOURCE_ID,
+        T3_ANTIGRAVITY_HTTP_SOURCE_ID,
+        T3_HTTP_SOURCE_ID,
+      ]);
+      assert.equal(afterReorder.usageLimitSources[T3_ANTIGRAVITY_HTTP_SOURCE_ID].managementKey, T3_SECRET_REDACTED);
+
+      // 401 without Bearer token on both HTTP endpoints
+      assert.equal((await fetch(`http://127.0.0.1:${srv.port}${T3_ANTIGRAVITY_HTTP_PATH}`)).status, 401);
+      assert.equal((await fetch(`http://127.0.0.1:${srv.port}${T3_HTTP_PATH}`)).status, 401);
 
       // CLIProxyAPI auth-files excludes antigravity so T3 Code 0.1.13+ has no unreadProviders notice
       const authRes = await fetch(`http://127.0.0.1:${srv.port}/v0/management/auth-files`, {
@@ -1442,26 +1490,92 @@ describe("remote Magpie providers and non-native provider carrier", () => {
       assert.equal(authBody.files.length, 1);
       assert.equal(authBody.files[0].provider, "codex");
 
-      // HTTP quota source returns Antigravity (all windows + bound providerInstanceId) + Qoder CN
+      // Dedicated Antigravity HTTP source returns ONLY Antigravity with clean account labels
+      const agyRes = await fetch(`http://127.0.0.1:${srv.port}${T3_ANTIGRAVITY_HTTP_PATH}`, {
+        headers: { Authorization: `Bearer ${cfg.managementKey}` },
+      });
+      assert.equal(agyRes.status, 200);
+      const agyBody = await agyRes.json();
+      assert.equal(agyBody.version, 1);
+      assert.equal(agyBody.accounts.length, 2);
+      assert.equal(agyBody.accounts[0].label, "checkwang9@gmail.com");
+      assert.equal(agyBody.accounts[0].providerInstanceId, "antigravity");
+      assert.equal(agyBody.accounts[0].windows.length, 4);
+      assert.equal(agyBody.accounts[0].windows[0].kind, "weekly");
+      assert.equal(agyBody.accounts[0].windows[1].kind, "session");
+      assert.equal("resetsAt" in agyBody.accounts[0].windows[2], false, "must omit resetsAt when absent");
+      assert.equal(agyBody.accounts[1].label, "renhaha6");
+      assert.equal(agyBody.accounts[1].providerInstanceId, "antigravity");
+
+      // Magpie Other HTTP source returns ONLY non-native providers (no Antigravity mixed in)
       const httpRes = await fetch(`http://127.0.0.1:${srv.port}${T3_HTTP_PATH}`, {
         headers: { Authorization: `Bearer ${cfg.managementKey}` },
       });
       assert.equal(httpRes.status, 200);
       const httpBody = await httpRes.json();
       assert.equal(httpBody.version, 1);
-      assert.equal(httpBody.accounts.length, 3);
-      assert.equal(httpBody.accounts[0].label, "Antigravity · checkwang9@gmail.com");
-      assert.equal(httpBody.accounts[0].providerInstanceId, "antigravity");
-      assert.equal(httpBody.accounts[0].windows.length, 4);
-      assert.equal(httpBody.accounts[0].windows[0].kind, "weekly");
-      assert.equal(httpBody.accounts[0].windows[1].kind, "session");
-      assert.equal("resetsAt" in httpBody.accounts[0].windows[2], false, "must omit resetsAt when absent");
-      assert.equal(httpBody.accounts[1].label, "Antigravity · renhaha6");
-      assert.equal(httpBody.accounts[1].providerInstanceId, "antigravity");
-      assert.equal(httpBody.accounts[2].label, "Qoder CN");
-      assert.equal("providerInstanceId" in httpBody.accounts[2], false);
+      assert.equal(httpBody.accounts.length, 1);
+      assert.equal(httpBody.accounts[0].label, "Qoder CN");
+      assert.equal("providerInstanceId" in httpBody.accounts[0], false);
 
-      // Remove cleans up both entries
+      // Multi-instance Antigravity auto-matching + explicit antigravityInstanceMap override.
+      // Custom displayName wins over stale historical instanceId slugs after renaming in T3 Code.
+      const multiInstances = [
+        { id: "antigravity_2", displayName: "Antigravity_Pro_Outlook", enabled: true },
+        { id: "antigravity_agy_outlook", displayName: "AGY-Ultra", enabled: true },
+        { id: "antigravity", displayName: "Antigravity_Out", enabled: false },
+      ];
+      const classifiedMulti = classifyMagpieQuotas([
+        { provider: "antigravity-bridge", user: "outlook", windows: [{ name: "Gemini · 5 hours", used: 10 }] },
+        { provider: "antigravity-bridge", user: "wang", windows: [{ name: "Gemini · 5 hours", used: 20 }] },
+        { provider: "antigravity-bridge", user: "renhaha6", windows: [{ name: "Gemini · 5 hours", used: 30 }] },
+      ]).t3Accounts;
+      assert.equal(
+        resolveAccountAntigravityInstanceId({
+          item: classifiedMulti[0],
+          instances: multiInstances,
+        }),
+        "antigravity_2",
+        "matches custom displayName rather than stale renamed instanceId",
+      );
+      assert.equal(
+        resolveAccountAntigravityInstanceId({
+          item: classifiedMulti[1],
+          instances: multiInstances,
+        }),
+        "",
+        "ambiguous account stays unbound until mapped when multiple instances exist",
+      );
+      assert.equal(
+        resolveAccountAntigravityInstanceId({
+          item: classifiedMulti[1],
+          instances: multiInstances,
+          instanceMap: { [classifiedMulti[1].key]: "antigravity_2" },
+        }),
+        "antigravity_2",
+      );
+      assert.equal(
+        resolveAccountAntigravityInstanceId({
+          item: classifiedMulti[0],
+          instances: multiInstances,
+          instanceMap: { [classifiedMulti[0].key]: "none" },
+        }),
+        "",
+      );
+
+      // Switching otherProvidersT3Target to "off" removes magpie-http-quotas while keeping Antigravity card
+      const offRes = await fetch(`http://127.0.0.1:${srv.port}/api/config`, {
+        method: "POST",
+        headers: { "X-UI-Token": srv.uiToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ otherProvidersT3Target: "off" }),
+      });
+      assert.equal(offRes.status, 200);
+      const afterOff = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      assert.ok(afterOff.usageLimitSources[T3_ANTIGRAVITY_HTTP_SOURCE_ID], "Antigravity source stays wired");
+      assert.equal(afterOff.usageLimitSources[T3_HTTP_SOURCE_ID], undefined, "empty Magpie HTTP source removed");
+      assert.equal(listAntigravityInstances({ settingsPath }).length, 2);
+
+      // Remove cleans up all managed entries
       const rem = removeT3CodeHub({ settingsPath });
       assert.equal(rem.changed, true);
       const afterRemove = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
