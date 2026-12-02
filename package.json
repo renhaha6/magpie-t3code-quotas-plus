@@ -1,6 +1,6 @@
 {
   "name": "magpie-t3code-quotas-plus",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "在 T3 Code 的 Usage → Limits 与对话右上角侧栏中直接查看 Magpie 全部账号（含 Codex、Claude、Antigravity、远程 Magpie 及非原生厂商）剩余额度。",
   "type": "module",
   "main": "./index.mjs",

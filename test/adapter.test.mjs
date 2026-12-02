@@ -1699,17 +1699,19 @@ describe("remote Magpie providers and non-native provider carrier", () => {
       assert.equal(stBody.config.sidebarHttpSync, true);
       assert.equal(stBody.t3Wire.upToDate, true);
 
-      // Only non-empty HTTP cards are wired, in canonical order: Codex -> Antigravity -> Magpie
-      // (no empty magpie-claude-quotas, magpie-grok-quotas, or duplicate magpie-quotas cliproxy hub)
+      // Keeps cliproxy (`magpie-quotas`) for colored PoolBar progress bars on Usage -> Limits AND
+      // wires non-empty HTTP cards in canonical order: cliproxy -> Codex -> Antigravity -> Magpie
+      // (omitting empty magpie-claude-quotas and magpie-grok-quotas)
       const wired = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
       assert.deepEqual(Object.keys(wired.usageLimitSources), [
+        T3_SOURCE_ID,
         T3_CODEX_HTTP_SOURCE_ID,
         T3_ANTIGRAVITY_HTTP_SOURCE_ID,
         T3_HTTP_SOURCE_ID,
       ]);
       assert.equal(wired.usageLimitSources[T3_CLAUDE_HTTP_SOURCE_ID], undefined);
       assert.equal(wired.usageLimitSources[T3_GROK_HTTP_SOURCE_ID], undefined);
-      assert.equal(wired.usageLimitSources[T3_SOURCE_ID], undefined);
+      assert.equal(wired.usageLimitSources[T3_SOURCE_ID].kind, "cliproxy");
       assert.equal(wired.usageLimitSources[T3_CODEX_HTTP_SOURCE_ID].label, "Codex");
 
       // Codex HTTP source pools the 2 Team accounts sharing providerInstanceId="codex" into 1 clean sidebar entry
