@@ -20,6 +20,7 @@ import {
   mapProvider,
   OTHER_ANTIGRAVITY_CARRIER_KEY,
   OTHER_CARRIER_KEY,
+  otherProviderBindingKey,
   selectExposedAccounts,
 } from "../lib/adapter.mjs";
 import { createConfigStore, defaultConfig, normalizeConfig, resolveMagpieBaseUrl } from "../lib/config.mjs";
@@ -31,13 +32,20 @@ import {
   inspectT3CodeHub,
   isEphemeralCliPort,
   listAntigravityInstances,
+  listT3ProviderInstances,
   removeT3CodeHub,
   resolveAccountAntigravityInstanceId,
   resolveAntigravityInstanceId,
+  resolveOtherProviderInstanceId,
+  resolveProviderAccountInstanceId,
   resolveT3SettingsPath,
   syncT3CodeHub,
   T3_ANTIGRAVITY_HTTP_PATH,
   T3_ANTIGRAVITY_HTTP_SOURCE_ID,
+  T3_CLAUDE_HTTP_SOURCE_ID,
+  T3_CODEX_HTTP_PATH,
+  T3_CODEX_HTTP_SOURCE_ID,
+  T3_GROK_HTTP_SOURCE_ID,
   T3_HTTP_PATH,
   T3_HTTP_SOURCE_ID,
   T3_SECRET_REDACTED,
@@ -783,10 +791,9 @@ describe("T3 Code settings wiring, SECRET_REDACTED handling, and live port switc
 
       // Simulate T3 Code redacting managementKey before port switch
       const t3Before = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-      if (t3Before.usageLimitSources?.[T3_SOURCE_ID]) {
-        t3Before.usageLimitSources[T3_SOURCE_ID].managementKey = T3_SECRET_REDACTED;
-        fs.writeFileSync(settingsPath, JSON.stringify(t3Before, null, 2));
-      }
+      assert.ok(t3Before.usageLimitSources?.[T3_CODEX_HTTP_SOURCE_ID]);
+      t3Before.usageLimitSources[T3_CODEX_HTTP_SOURCE_ID].managementKey = T3_SECRET_REDACTED;
+      fs.writeFileSync(settingsPath, JSON.stringify(t3Before, null, 2));
 
       // Live switch to nextFreePort succeeds, updates plugins.json & T3 Code settings.json
       const switchRes = await fetch(`${base}/api/port`, {
@@ -805,8 +812,11 @@ describe("T3 Code settings wiring, SECRET_REDACTED handling, and live port switc
       assert.equal(updatedPlugins.plugins[0].options.port, nextFreePort);
 
       const t3After = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-      assert.equal(t3After.usageLimitSources[T3_SOURCE_ID].url, `http://127.0.0.1:${nextFreePort}`);
-      assert.equal(t3After.usageLimitSources[T3_SOURCE_ID].managementKey, T3_SECRET_REDACTED);
+      assert.equal(
+        t3After.usageLimitSources[T3_CODEX_HTTP_SOURCE_ID].url,
+        `http://127.0.0.1:${nextFreePort}${T3_CODEX_HTTP_PATH}`,
+      );
+      assert.equal(t3After.usageLimitSources[T3_CODEX_HTTP_SOURCE_ID].managementKey, T3_SECRET_REDACTED);
     } finally {
       await app.close();
       await new Promise((r) => mockMagpie.close(r));
@@ -1092,8 +1102,12 @@ describe("cache source safety & mutation serialization", () => {
       const keyJson = keyRes.json;
 
       const t3 = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-      const src = t3.usageLimitSources[T3_SOURCE_ID];
-      assert.equal(src.url, `http://127.0.0.1:${nextPort}`, "T3 Code settings must never regress to the old port");
+      const src = t3.usageLimitSources[T3_CODEX_HTTP_SOURCE_ID];
+      assert.equal(
+        src.url,
+        `http://127.0.0.1:${nextPort}${T3_CODEX_HTTP_PATH}`,
+        "T3 Code settings must never regress to the old port",
+      );
       assert.equal(src.managementKey, keyJson.config.managementKey, "T3 Code settings must keep the rotated key");
     } finally {
       await app.close();
@@ -1414,6 +1428,7 @@ describe("remote Magpie providers and non-native provider carrier", () => {
       configDir: magpieDir,
       t3SettingsPath: settingsPath,
       portOverride: 0,
+      hostOptions: { sidebarHttpSync: false },
       now: () => NOW_MS,
       fetchImpl: async () =>
         new Response(JSON.stringify({ data: quotas }), {
@@ -1580,6 +1595,187 @@ describe("remote Magpie providers and non-native provider carrier", () => {
       assert.equal(rem.changed, true);
       const afterRemove = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
       assert.equal(afterRemove.usageLimitSources, undefined);
+    } finally {
+      await srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("v0.5.0: syncs Codex, Antigravity, and bound non-native providers to top-right sidebar via dedicated HTTP sources without empty warnings", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-sidebar-http-"));
+    const settingsPath = path.join(tmpDir, "t3", "userdata", "settings.json");
+    const magpieDir = path.join(tmpDir, "magpie");
+    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+    fs.mkdirSync(magpieDir, { recursive: true });
+    fs.writeFileSync(
+      settingsPath,
+      JSON.stringify(
+        {
+          providerInstances: {
+            codex: { driver: "codex", displayName: "Codex", enabled: true },
+            claudeAgent: { driver: "claudeAgent", displayName: "Claude", enabled: true },
+            antigravity_agy_outlook: { driver: "antigravity", displayName: "AGY-Ultra", enabled: true },
+            antigravity_2: { driver: "antigravity", displayName: "Antigravity_Pro", enabled: true },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    const quotas = [
+      {
+        provider: "ram/codex",
+        name: "Codex · RAM",
+        kind: "subscription",
+        plan: "team",
+        user: "team1@example.com",
+        windows: [
+          { name: "5 hours", used: 10, remaining: 90, resetsAt: "2026-11-21T04:00:00Z" },
+          { name: "7 days", used: 20, remaining: 80, resetsAt: "2026-11-27T00:00:00Z" },
+        ],
+      },
+      {
+        provider: "ram/codex",
+        name: "Codex · RAM",
+        kind: "subscription",
+        plan: "team",
+        user: "team2@example.com",
+        windows: [
+          { name: "5 hours", used: 30, remaining: 70, resetsAt: "2026-11-21T04:02:00Z" },
+          { name: "7 days", used: 40, remaining: 60, resetsAt: "2026-11-27T00:01:00Z" },
+        ],
+      },
+      {
+        provider: "antigravity-bridge",
+        name: "antigravity-bridge",
+        kind: "subscription",
+        user: "ULTR",
+        windows: [
+          { name: "Gemini · 7 days", used: 12, remaining: 88, resetsAt: "2026-11-28T00:00:00Z" },
+          { name: "Gemini · 5 hours", used: 5, remaining: 95, resetsAt: "2026-11-21T05:00:00Z" },
+        ],
+      },
+      {
+        provider: "ram/devin",
+        name: "Devin · RAM",
+        kind: "subscription",
+        user: "devin-user",
+        windows: [{ name: "7 days", used: 10, remaining: 90, resetsAt: "2026-11-27T00:00:00Z" }],
+      },
+      {
+        provider: "qoder-cn",
+        name: "Qoder CN",
+        kind: "subscription",
+        user: "uuid-1234",
+        windows: [{ name: "Add-on credits", used: 55.7, remaining: 44.3 }],
+      },
+    ];
+
+    const srv = await startServer({
+      configDir: magpieDir,
+      t3SettingsPath: settingsPath,
+      portOverride: 0,
+      now: () => NOW_MS,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ data: quotas }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    });
+
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const uiHdr = { "X-UI-Token": srv.uiToken, "Content-Type": "application/json" };
+      const key = srv.configStore.get().managementKey;
+      const authHdr = { Authorization: `Bearer ${key}` };
+
+      assert.equal(listT3ProviderInstances({ settingsPath }).length, 4);
+
+      // Fetch status to trigger live quota reconciliation
+      const stRes = await fetch(`${base}/api/status`, { headers: { "X-UI-Token": srv.uiToken } });
+      assert.equal(stRes.status, 200);
+      const stBody = await stRes.json();
+      assert.equal(stBody.config.sidebarHttpSync, true);
+      assert.equal(stBody.t3Wire.upToDate, true);
+
+      // Only non-empty HTTP cards are wired, in canonical order: Codex -> Antigravity -> Magpie
+      // (no empty magpie-claude-quotas, magpie-grok-quotas, or duplicate magpie-quotas cliproxy hub)
+      const wired = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+      assert.deepEqual(Object.keys(wired.usageLimitSources), [
+        T3_CODEX_HTTP_SOURCE_ID,
+        T3_ANTIGRAVITY_HTTP_SOURCE_ID,
+        T3_HTTP_SOURCE_ID,
+      ]);
+      assert.equal(wired.usageLimitSources[T3_CLAUDE_HTTP_SOURCE_ID], undefined);
+      assert.equal(wired.usageLimitSources[T3_GROK_HTTP_SOURCE_ID], undefined);
+      assert.equal(wired.usageLimitSources[T3_SOURCE_ID], undefined);
+      assert.equal(wired.usageLimitSources[T3_CODEX_HTTP_SOURCE_ID].label, "Codex");
+
+      // Codex HTTP source pools the 2 Team accounts sharing providerInstanceId="codex" into 1 clean sidebar entry
+      const codexRes = await fetch(`${base}${T3_CODEX_HTTP_PATH}`, { headers: authHdr });
+      assert.equal(codexRes.status, 200);
+      const codexBody = await codexRes.json();
+      assert.equal(codexBody.version, 1);
+      assert.equal(codexBody.accounts.length, 1);
+      assert.equal(codexBody.accounts[0].providerInstanceId, "codex");
+      assert.equal(codexBody.accounts[0].windows.length, 2);
+      assert.equal(codexBody.accounts[0].windows[0].usedPercent, 20);
+      assert.equal(codexBody.accounts[0].windows[1].usedPercent, 30);
+
+      // Switching mode to "per-account" expands the 2 Codex accounts separately
+      await fetch(`${base}/api/config`, {
+        method: "POST",
+        headers: uiHdr,
+        body: JSON.stringify({ mode: "per-account" }),
+      });
+      const codexExpanded = await (await fetch(`${base}${T3_CODEX_HTTP_PATH}`, { headers: authHdr })).json();
+      assert.equal(codexExpanded.accounts.length, 2);
+      assert.equal(codexExpanded.accounts[0].providerInstanceId, "codex");
+      assert.equal(codexExpanded.accounts[1].providerInstanceId, "codex");
+
+      // Antigravity ULTR account auto-matches AGY-Ultra (antigravity_agy_outlook)
+      const agyBody = await (await fetch(`${base}${T3_ANTIGRAVITY_HTTP_PATH}`, { headers: authHdr })).json();
+      assert.equal(agyBody.accounts.length, 1);
+      assert.equal(agyBody.accounts[0].label, "ULTR");
+      assert.equal(agyBody.accounts[0].providerInstanceId, "antigravity_agy_outlook");
+
+      // Bind non-native "Devin · RAM" (other-provider:ram/devin) -> "claudeAgent" for Claude top-right sidebar
+      const devinBindKey = otherProviderBindingKey("ram/devin");
+      assert.equal(devinBindKey, "other-provider:ram/devin");
+      const bindRes = await fetch(`${base}/api/config`, {
+        method: "POST",
+        headers: uiHdr,
+        body: JSON.stringify({
+          mode: "auto",
+          instanceBindings: { [devinBindKey]: "claudeAgent" },
+        }),
+      });
+      assert.equal(bindRes.status, 200);
+      const bindJson = await bindRes.json();
+      assert.equal(bindJson.config.instanceBindings[devinBindKey], "claudeAgent");
+      assert.equal(
+        resolveOtherProviderInstanceId({
+          providerId: "ram/devin",
+          instanceBindings: bindJson.config.instanceBindings,
+        }),
+        "claudeAgent",
+      );
+      assert.equal(
+        resolveProviderAccountInstanceId({
+          item: { key: "codex:team:u1", canonical: "codex" },
+          instances: listT3ProviderInstances({ settingsPath }),
+        }),
+        "codex",
+      );
+
+      const otherBody = await (await fetch(`${base}${T3_HTTP_PATH}`, { headers: authHdr })).json();
+      assert.equal(otherBody.accounts.length, 2);
+      const devinRow = otherBody.accounts.find((a) => a.label === "Devin · RAM");
+      const qoderRow = otherBody.accounts.find((a) => a.label === "Qoder CN");
+      assert.equal(devinRow.providerInstanceId, "claudeAgent");
+      assert.equal(devinRow.windows[0].usedPercent, 10);
+      assert.equal("providerInstanceId" in qoderRow, false);
     } finally {
       await srv.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
