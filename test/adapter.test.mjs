@@ -1783,4 +1783,39 @@ describe("remote Magpie providers and non-native provider carrier", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("v0.5.2: keeps retrying in background when port is held during rolling restart and takes over once released", async () => {
+    const holder = http.createServer((_req, res) => res.end("old"));
+    await new Promise((r) => holder.listen(0, "127.0.0.1", r));
+    const port = holder.address().port;
+
+    const app = await startServer({
+      configDir: null,
+      t3SettingsPath: null,
+      portOverride: port,
+      maxBindAttempts: Number.POSITIVE_INFINITY,
+      retryDelayMs: 5,
+      slowRetryDelayMs: 10,
+    });
+
+    try {
+      assert.equal(app.listening, false);
+      // Hold port past FAST_BIND_ATTEMPTS (40 * 5ms = 200ms) into slow-retry phase, then release
+      await new Promise((r) => setTimeout(r, 260));
+      await new Promise((r) => holder.close(r));
+
+      const bound = await app.ready;
+      assert.equal(bound, port);
+      assert.equal(app.listening, true);
+
+      const health = await fetch(`http://127.0.0.1:${port}/health`);
+      assert.equal(health.status, 200);
+      assert.equal((await health.json()).port, port);
+    } finally {
+      try {
+        await new Promise((r) => holder.close(() => r()));
+      } catch {}
+      await app.close();
+    }
+  });
 });

@@ -10,6 +10,9 @@ function ensureStarted(input, options) {
     started = startServer({
       configDir: input?.directory || "",
       hostOptions: options || {},
+      // Magpie rolling updates can keep the previous plugin host alive past 15s while draining
+      // requests; keep retrying in the background so the new host takes over as soon as it exits.
+      maxBindAttempts: Number.POSITIVE_INFINITY,
     })
       .then((info) => {
         if (info.listening) {
