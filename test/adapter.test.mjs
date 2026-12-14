@@ -1516,9 +1516,15 @@ describe("remote Magpie providers and non-native provider carrier", () => {
       assert.equal(agyBody.accounts[0].label, "checkwang9@gmail.com");
       assert.equal(agyBody.accounts[0].providerInstanceId, "antigravity");
       assert.equal(agyBody.accounts[0].windows.length, 4);
-      assert.equal(agyBody.accounts[0].windows[0].kind, "weekly");
-      assert.equal(agyBody.accounts[0].windows[1].kind, "session");
+      assert.equal(agyBody.accounts[0].windows[0].kind, "session");
+      assert.equal(agyBody.accounts[0].windows[0].label, "Session");
+      assert.equal(agyBody.accounts[0].windows[0].windowDurationMins, 300);
+      assert.equal(agyBody.accounts[0].windows[1].kind, "weekly");
+      assert.equal(agyBody.accounts[0].windows[1].label, "Weekly");
+      assert.equal(agyBody.accounts[0].windows[1].windowDurationMins, 10080);
+      assert.equal(agyBody.accounts[0].windows[2].label, "Claude & GPT session");
       assert.equal("resetsAt" in agyBody.accounts[0].windows[2], false, "must omit resetsAt when absent");
+      assert.equal(agyBody.accounts[0].windows[3].label, "Claude & GPT weekly");
       assert.equal(agyBody.accounts[1].label, "renhaha6");
       assert.equal(agyBody.accounts[1].providerInstanceId, "antigravity");
 
@@ -1816,6 +1822,172 @@ describe("remote Magpie providers and non-native provider carrier", () => {
         await new Promise((r) => holder.close(() => r()));
       } catch {}
       await app.close();
+    }
+  });
+
+  test("v0.6.0: adapts to T3 Code v0.1.16+ native Antigravity Keychain, #55118/#55141 short labels & ordering, and cross-plan single-instance pooling", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "magpie-v060-"));
+    const settingsPath = path.join(tmpDir, "t3", "userdata", "settings.json");
+    const magpieDir = path.join(tmpDir, "magpie");
+    fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+    fs.mkdirSync(magpieDir, { recursive: true });
+    fs.writeFileSync(
+      settingsPath,
+      JSON.stringify(
+        {
+          providerInstances: {
+            codex: { driver: "codex", displayName: "Codex", enabled: true, usageAccess: "allowed" },
+            claudeAgent: { driver: "claudeAgent", displayName: "Claude", enabled: true, usageAccess: "allowed" },
+            antigravity_agy_outlook: {
+              driver: "antigravity",
+              displayName: "AGY-Ultra",
+              enabled: true,
+              usageAccess: "allowed",
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    const quotas = [
+      {
+        provider: "ram/codex",
+        name: "ChatGPT · RAM",
+        kind: "subscription",
+        plan: "plus",
+        user: "plus@example.com",
+        windows: [
+          { name: "7 days", used: 1, remaining: 99, resetsAt: "2026-11-27T00:00:00Z" },
+          { name: "5 hours", used: 3, remaining: 97, resetsAt: "2026-11-21T04:00:00Z" },
+        ],
+      },
+      {
+        provider: "ram/codex",
+        name: "ChatGPT · RAM",
+        kind: "subscription",
+        plan: "team",
+        user: "team1@example.com",
+        windows: [
+          { name: "5 hours", used: 0, remaining: 100, resetsAt: "2026-11-21T04:00:00Z" },
+          { name: "7 days", used: 0, remaining: 100, resetsAt: "2026-11-27T00:00:00Z" },
+        ],
+      },
+      {
+        provider: "ram/codex",
+        name: "ChatGPT · RAM",
+        kind: "subscription",
+        plan: "team",
+        user: "team2@example.com",
+        windows: [
+          { name: "5 hours", used: 0, remaining: 100, resetsAt: "2026-11-21T04:00:00Z" },
+          { name: "7 days", used: 0, remaining: 100, resetsAt: "2026-11-27T00:00:00Z" },
+        ],
+      },
+      {
+        provider: "antigravity-bridge",
+        name: "antigravity-bridge",
+        kind: "subscription",
+        user: "ULTRA",
+        windows: [
+          { name: "Claude & GPT · 7 days", used: 12 },
+          { name: "Gemini · 7 days", used: 20, resetsAt: "2026-11-28T00:00:00Z" },
+          { name: "Claude & GPT · 5 hours", used: 5 },
+          { name: "Gemini · 5 hours", used: 10, resetsAt: "2026-11-21T05:00:00Z" },
+        ],
+      },
+      {
+        provider: "ram/devin",
+        name: "Devin · RAM",
+        kind: "subscription",
+        user: "devin@example.com",
+        windows: [{ name: "7 days", used: 15, resetsAt: "2026-11-27T00:00:00Z" }],
+      },
+    ];
+
+    const srv = await startServer({
+      configDir: magpieDir,
+      t3SettingsPath: settingsPath,
+      portOverride: 0,
+      now: () => NOW_MS,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ data: quotas }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    });
+
+    try {
+      const base = `http://127.0.0.1:${srv.port}`;
+      const uiHdr = { "X-UI-Token": srv.uiToken, "Content-Type": "application/json" };
+      const key = srv.configStore.get().managementKey;
+      const authHdr = { Authorization: `Bearer ${key}` };
+
+      const instances = listT3ProviderInstances({ settingsPath });
+      const agyInst = instances.find((i) => i.id === "antigravity_agy_outlook");
+      assert.equal(agyInst.nativeUsageEnabled, true);
+      assert.equal(instances.find((i) => i.id === "codex").nativeUsageEnabled, false);
+
+      // 1) Antigravity auto-binding skips instances where T3 Code v0.1.16+ natively reads usage
+      const agyBody = await (await fetch(`${base}${T3_ANTIGRAVITY_HTTP_PATH}`, { headers: authHdr })).json();
+      assert.equal(agyBody.accounts.length, 1);
+      assert.equal("providerInstanceId" in agyBody.accounts[0], false, "does not duplicate native AGY-Ultra sidebar");
+      assert.deepEqual(
+        agyBody.accounts[0].windows.map((w) => [w.label, w.kind, w.windowDurationMins]),
+        [
+          ["Session", "session", 300],
+          ["Weekly", "weekly", 10080],
+          ["Claude & GPT session", "session", 300],
+          ["Claude & GPT weekly", "weekly", 10080],
+        ],
+      );
+
+      // 2) Cross-plan Codex (1 Plus + 2 Team) collapses into 1 weighted sidebar group in auto AND pooled modes
+      for (const mode of ["auto", "pooled"]) {
+        await fetch(`${base}/api/config`, {
+          method: "POST",
+          headers: uiHdr,
+          body: JSON.stringify({ mode }),
+        });
+        const codexBody = await (await fetch(`${base}${T3_CODEX_HTTP_PATH}`, { headers: authHdr })).json();
+        assert.equal(codexBody.accounts.length, 1, `mode=${mode} produces single sidebar group`);
+        assert.equal(codexBody.accounts[0].providerInstanceId, "codex");
+        assert.deepEqual(
+          codexBody.accounts[0].windows.map((w) => [w.label, w.usedPercent, w.windowDurationMins]),
+          [
+            ["Session", 1, 300],
+            ["Weekly", 0.3, 10080],
+          ],
+        );
+        // Both labels satisfy T3 Code #55118 side-by-side rule (length <= 9 && !includes("·"))
+        for (const w of codexBody.accounts[0].windows) {
+          assert.ok(w.label.length <= 9 && !w.label.includes("·"));
+        }
+      }
+
+      // 3) Explicit manual binding still overrides native avoidance when requested
+      await fetch(`${base}/api/config`, {
+        method: "POST",
+        headers: uiHdr,
+        body: JSON.stringify({
+          instanceBindings: {
+            "antigravity:ultra:": "antigravity_agy_outlook",
+            [otherProviderBindingKey("ram/devin")]: "claudeAgent",
+          },
+        }),
+      });
+      const agyManual = await (await fetch(`${base}${T3_ANTIGRAVITY_HTTP_PATH}`, { headers: authHdr })).json();
+      assert.equal(agyManual.accounts[0].providerInstanceId, "antigravity_agy_outlook");
+
+      // 4) Devin "7 days" normalizes to crisp "Weekly" with windowDurationMins=10080
+      const otherBody = await (await fetch(`${base}${T3_HTTP_PATH}`, { headers: authHdr })).json();
+      assert.equal(otherBody.accounts[0].providerInstanceId, "claudeAgent");
+      assert.equal(otherBody.accounts[0].windows[0].label, "Weekly");
+      assert.equal(otherBody.accounts[0].windows[0].windowDurationMins, 10080);
+    } finally {
+      await srv.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

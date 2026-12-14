@@ -12,7 +12,15 @@
 
 ---
 
-## 本版本新增与改进（v0.5.0）
+## 本版本新增与改进（v0.6.0）
+
+1. **深度适配 T3 Code `v0.1.16` & `v0.1.17-nightly` 最新侧栏与原生 Antigravity 机制**
+   - **智能避让 T3 原生 Antigravity 额度（`#51757` / `#54982`）**：T3 Code `v0.1.16+` 已支持原生通过 `agy usage --json` 读取 macOS Keychain 与独立令牌的 Antigravity 彩色进度条。插件自动识别已开启 `usageAccess: "allowed"` 的 Antigravity 实例，默认自动模式不再重复绑定到该实例的侧栏（手动绑定仍可覆盖），避免右侧栏叠加两份卡片；未在 T3 登录的额外账号仍可通过独立 HTTP 卡片查看。
+   - **适配新版可折叠侧栏大卡片（`#55118` + `#55141`）**：HTTP 额度窗口自动按 T3 官方顺序排序（`Session` 在 `Weekly` 前、`Gemini` 在 `Claude & GPT` 前），并使用简洁标签（`Session` / `Weekly` / `Monthly`），满足 T3 `label.length <= 9 && !includes("·")` 并排规则，在右侧栏清爽两列同行显示，折叠态前两个数字优先呈现核心窗口。
+   - **同实例跨套餐合并池化**：当不同套餐的多个账号（如 `1 个 Plus` + `2 个 Team`）共同绑定到同一个 T3 实例（如 `codex`）时，右侧栏 HTTP 源自动按账号数加权合并为单组折叠卡片，彻底消除多层重复面板，同时 `Usage → Limits` 顶部仍保留彩色分段进度条。
+   - **提前兼容 `windowDurationMins`**：为可推断周期的 HTTP 窗口附带标准分钟数（`300` / `1440` / `10080` / `43200`），与当前 T3 Code `v0.1.16+` 完全兼容，并在上游合入 pace 支持后自动激活消耗速率刻度线。
+
+## 历史亮点（v0.5.x）
 
 1. **打通对话右上角侧栏（Thread Details）各家订阅额度显示 + 独立分区卡片**
    - 解决使用 Magpie 网关（`3425`）时因端口与 Hub 不一致导致 T3 Code 右上角 `Codex` / `Claude` 订阅额度显示 `Unavailable` 的问题：通过 T3 Code 官方 `HttpQuotaResponse v1`（`kind: "http"`）按需生成有序独立卡片（**`Codex` → `Claude` → `Antigravity` → `Grok` → `Magpie`**），自动跳过无账号的空卡片，彻底杜绝空列表告警与重复展示。
